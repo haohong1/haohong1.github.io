@@ -39,16 +39,42 @@
   for(const i of indices){
    const text=D.quotes?.[i];
    if(typeof text!=='string'||!text.length)continue;
-   if(!entries.has(text))entries.set(text,{text,sources:new Map()});
-   for(const source of D.quoteSources?.[i]||[])entries.get(text).sources.set(JSON.stringify([source.expert,source.turn]),source);
+   if(!entries.has(text))entries.set(text,{text,indices:[],sources:new Map()});
+   const entry=entries.get(text);
+   entry.indices.push(i);
+   for(const source of D.quoteSources?.[i]||[])entry.sources.set(JSON.stringify([source.expert,source.turn]),source);
   }
   return [...entries.values()];
  }
+ function quoteSource(source){
+  return `${source.expert} · ${t('evidenceTurn').replace('{n}',source.turn)}`;
+ }
+ function quoteFigure(quote){
+  const credits=[...quote.sources.values()].map(source=>`<span class="interview-source-entry">${esc(quoteSource(source))}</span>`).join('');
+  return `<figure class="interview-excerpt"><blockquote class="interview-quote">“${esc(quote.text.replace(/"([^"]*)"/g,'“$1”'))}”</blockquote><figcaption class="interview-source">${credits}</figcaption></figure>`;
+ }
  function quotePanel(indices){
-  const quotes=quoteEntries(indices);
+  const quotes=quoteEntries(unique(indices));
   if(!quotes.length)return '';
-  const block=q=>`<figure class="interview-excerpt"><blockquote class="interview-quote">“${esc(q.text.replace(/"([^"]*)"/g,'“$1”'))}”</blockquote><figcaption class="interview-source">${[...q.sources.values()].map(s=>`<span class="interview-source-entry">${esc(s.expert)} · turno ${esc(s.turn)}</span>`).join('')}</figcaption></figure>`;
-  return `<details class="interview-evidence"><summary>${esc(t('evidenceRead'))}</summary><div class="interview-excerpts">${quotes.slice(0,2).map(block).join('')}${quotes.length>2?`<details class="interview-more"><summary>${esc(t('evidenceAll'))}</summary>${quotes.slice(2).map(block).join('')}</details>`:''}</div></details>`;
+  const title=esc(t('evidenceTitle'));
+  const count=esc(t(quotes.length===1?'evidenceCountOne':'evidenceCountMany').replace('{n}',quotes.length));
+  let controls='';
+  if(quotes.length>1){
+   const options=quotes.map((quote,i)=>{
+    const sources=[...quote.sources.values()].map(quoteSource);
+    return `<option value="${quote.indices.join(',')}">${esc([i+1,...sources].join(' · '))}</option>`;
+   }).join('');
+   controls=`<div class="interview-controls"><button type="button" data-excerpt-step="-1" aria-disabled="true" aria-label="${esc(t('evidencePrev'))}">←</button><select class="interview-picker" aria-label="${esc(t('evidenceChoose'))}">${options}</select><button type="button" data-excerpt-step="1" aria-disabled="false" aria-label="${esc(t('evidenceNext'))}">→</button></div>`;
+  }
+  return `<section class="interview-evidence" aria-label="${title}"><header class="interview-heading"><h4>${title}</h4><span class="interview-count">${count}</span></header>${controls}<div class="interview-current" aria-live="polite" aria-atomic="true">${quoteFigure(quotes[0])}</div></section>`;
+ }
+ function displaySelectedQuote(picker){
+  const panel=picker.closest('.interview-evidence');
+  const [quote]=quoteEntries(picker.value.split(',').map(Number));
+  if(!quote)return;
+  $('.interview-current',panel).innerHTML=quoteFigure(quote);
+  $('[data-excerpt-step="-1"]',panel).setAttribute('aria-disabled',picker.selectedIndex===0);
+  $('[data-excerpt-step="1"]',panel).setAttribute('aria-disabled',picker.selectedIndex===picker.options.length-1);
  }
  function evidenceForCHA(id,scope={}){
   let rows=(scope.competency?D.competencyEvidence:D.evidenceContexts)||[];
@@ -126,7 +152,8 @@
   if(state.task){const scope=new Set(D.competencyContexts.filter(x=>x.competency===selected.id&&x.task===state.task).map(x=>x.cha));items=items.filter(x=>scope.has(x.id));}
   const sample=['C','H','A'].flatMap(type=>items.filter(x=>x.type===type).slice(0,1));
   const description=state.lang==='es'?selected.description:selected[state.lang==='en'?'descriptionEn':'descriptionZh'];
-  $('#explorer-content').innerHTML=`<div class="competency-layout"><div class="competency-list" role="group" aria-label="${esc(t('viewCompetencies'))}">${caps.map(x=>`<button class="competency-item ${x.id===selected.id?'active':''}" data-cap="${esc(x.id)}" aria-pressed="${x.id===selected.id}"><span class="item-title">${esc(label(x))}</span></button>`).join('')}</div><div class="competency-detail"><p class="detail-kicker">${esc(t('competencyLabel'))}</p><h3>${esc(label(selected))}</h3><p class="competency-description">${esc(description)}</p><div class="type-counts">${['C','H','A'].map(type=>`<span>${marker(type)} ${items.filter(x=>x.type===type).length}</span>`).join('')}</div><p class="detail-subtitle">${esc(t(state.task?'taskScopedCHA':'includedCHA'))}</p>${sample.map(x=>miniCHA(x,selected.id)).join('')}<button class="text-button view-all" data-all-cap="${esc(selected.id)}">${esc(t(state.task?'taskScopedAll':'viewAllCHA'))}<span aria-hidden="true">→</span></button><p class="detail-subtitle">${esc(t('relatedTasks'))}</p><div class="task-chips">${taskChips(taskIdsForCap(selected.id))}</div></div></div>`;
+  const quotes=D.competencyEvidence.filter(row=>row.competency===selected.id&&(!state.task||row.task===state.task)).flatMap(row=>row.quotes);
+  $('#explorer-content').innerHTML=`<div class="competency-layout"><div class="competency-list" role="group" aria-label="${esc(t('viewCompetencies'))}">${caps.map(x=>`<button class="competency-item ${x.id===selected.id?'active':''}" data-cap="${esc(x.id)}" aria-pressed="${x.id===selected.id}"><span class="item-title">${esc(label(x))}</span></button>`).join('')}</div><div class="competency-detail"><p class="detail-kicker">${esc(t('competencyLabel'))}</p><h3>${esc(label(selected))}</h3><p class="competency-description">${esc(description)}</p>${quotePanel(quotes)}<div class="type-counts">${['C','H','A'].map(type=>`<span>${marker(type)} ${items.filter(x=>x.type===type).length}</span>`).join('')}</div><p class="detail-subtitle">${esc(t(state.task?'taskScopedCHA':'includedCHA'))}</p>${sample.map(x=>miniCHA(x,selected.id)).join('')}<button class="text-button view-all" data-all-cap="${esc(selected.id)}">${esc(t(state.task?'taskScopedAll':'viewAllCHA'))}<span aria-hidden="true">→</span></button><p class="detail-subtitle">${esc(t('relatedTasks'))}</p><div class="task-chips">${taskChips(taskIdsForCap(selected.id))}</div></div></div>`;
   const selectedItem=$('.competency-item.active'),capList=$('.competency-list');capList.scrollTop=Math.max(0,selectedItem.offsetTop-capList.offsetTop-capList.clientHeight/3);
   $('#result-count').textContent=`${caps.length} ${t('competencies')}`;
  }
@@ -211,6 +238,7 @@
  function closeDialog(){ $('#detail-dialog').close();state.dialog=null; }
  function setLanguage(lang){
   if(!C[lang])return;
+  const readingPositions=['#explorer-content','#dialog-body'].map(root=>[root,$('.interview-picker',$(root))?.value]);
   const bookAnchor=$('.cb-paper'),bookRect=bookAnchor?.getBoundingClientRect();
   const y=window.scrollY,anchor=bookRect&&bookRect.top<=240&&bookRect.bottom>120?bookAnchor:$$('main>section').find(s=>s.getBoundingClientRect().top<=120&&s.getBoundingClientRect().bottom>120),anchorOffset=anchor?anchor.getBoundingClientRect().top:null;state.lang=lang;document.documentElement.lang=lang==='zh'?'zh':lang;
   document.title=`${t('thesisTitle')} · ${t('authorName')}`;
@@ -223,6 +251,12 @@
   $('#framework-search').setAttribute('aria-label',t('searchPlaceholder'));$('#task-filter').setAttribute('aria-label',t('filterTask'));
   renderConcept();renderPrimer();renderTasks();renderExplorer();renderChart();renderMethod();
   if(state.dialog)showDialog(state.dialog.kind,state.dialog.id,state.dialog.scope);
+  for(const [root,value] of readingPositions){
+   const picker=$('.interview-picker',$(root));
+   if(value&&picker&&picker.value!==value&&[...picker.options].some(option=>option.value===value)){
+    picker.value=value;displaySelectedQuote(picker);
+   }
+  }
   try{const url=new URL(location.href);url.searchParams.set('lang',lang);history.replaceState(null,'',url);}catch{}
   const restoredAnchor=anchor?.classList.contains('cb-paper')?$('.cb-paper'):anchor;
   window.scrollTo({top:restoredAnchor?window.scrollY+restoredAnchor.getBoundingClientRect().top-anchorOffset:y,behavior:'instant'});
@@ -231,6 +265,11 @@
  document.addEventListener('click',e=>{
   const b=e.target.closest('button,a[data-task]');if(!b)return;
   if(b.matches('a')&&(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey))return;
+  if(b.hasAttribute('data-excerpt-step')){
+   if(b.getAttribute('aria-disabled')==='true')return;
+   const picker=$('.interview-picker',b.closest('.interview-evidence'));
+   picker.selectedIndex+=Number(b.dataset.excerptStep);displaySelectedQuote(picker);return;
+  }
   if(b.dataset.lang){setLanguage(b.dataset.lang);return;}
   if(b.dataset.primer){state.primer=b.dataset.primer;renderPrimer();return;}
   if(b.dataset.view){state.view=b.dataset.view;if(state.view==='tasks'){if(state.task)state.selectedTask=state.task;state.task='';state.query='';state.taskQuery='';}state.page=1;state.type='';state.capFilter='';renderExplorer();return;}
@@ -254,6 +293,7 @@
   if(b.dataset.action==='clear-cap'){state.capFilter='';state.page=1;renderExplorer();($('.cha-row')||$('#framework-search')).focus({preventScroll:true});return;}
  });
  $('#framework-search').addEventListener('input',e=>{state[state.view==='tasks'?'taskQuery':'query']=e.target.value;state.page=1;renderExplorer();});
+ document.addEventListener('change',e=>{if(e.target.matches('.interview-picker'))displaySelectedQuote(e.target);});
  $('#task-filter').addEventListener('change',e=>{state.task=e.target.value;state.page=1;renderExplorer();});
  $('#close-dialog').addEventListener('click',closeDialog);
  $('#detail-dialog').addEventListener('cancel',()=>{state.dialog=null;});
